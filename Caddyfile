@@ -1,0 +1,29 @@
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+	handle /api/* {
+		reverse_proxy backend:4000
+	}
+	handle /collab {
+		reverse_proxy backend:1234
+	}
+	handle {
+		header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self' ws://{http.request.hostport} wss://{http.request.hostport}; base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# Internal static health probe. This listener is not published by Compose.
+http://:8080 {
+	bind 127.0.0.1
+	root * /srv
+	file_server
+}

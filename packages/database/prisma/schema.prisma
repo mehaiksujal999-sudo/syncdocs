@@ -1,0 +1,202 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  EDITOR
+  VIEWER
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  name         String
+  email        String       @unique
+  passwordHash String
+  avatarUrl    String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  sessions     Session[]
+  owned        Document[]
+  memberships  Member[]
+  invitations  Invitation[]
+  versions     Version[]
+  comments     Comment[]
+  replies      Reply[]
+  favorites    Favorite[]
+  recents      Recent[]
+  logs         Activity[]
+}
+
+model Session {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, revokedAt])
+}
+
+model Document {
+  id          String           @id @default(uuid()) @db.Uuid
+  ownerId     String           @db.Uuid
+  owner       User             @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  title       String
+  generation  Int              @default(1)
+  deletedAt   DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  members     Member[]
+  invitations Invitation[]
+  state       DocumentState?
+  versions    Version[]
+  comments    Comment[]
+  favorites   Favorite[]
+  recents     Recent[]
+  logs        Activity[]
+  updates     DocumentUpdate[]
+
+  @@index([ownerId, deletedAt, updatedAt])
+}
+
+model Member {
+  id         String   @id @default(uuid()) @db.Uuid
+  documentId String   @db.Uuid
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role
+  grant      String   @default(uuid()) @db.Uuid
+  updatedAt  DateTime @updatedAt
+
+  @@unique([documentId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id           String    @id @default(uuid()) @db.Uuid
+  documentId   String    @db.Uuid
+  document     Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt    DateTime  @default(now())
+  invitedEmail String
+  role         Role
+  tokenHash    String    @unique
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  createdBy    String    @db.Uuid
+  creator      User      @relation(fields: [createdBy], references: [id])
+
+  @@index([documentId, invitedEmail])
+}
+
+model Version {
+  id             String   @id @default(uuid()) @db.Uuid
+  documentId     String   @db.Uuid
+  document       Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now())
+  versionName    String
+  binarySnapshot Bytes
+  generation     Int
+  createdBy      String?  @db.Uuid
+  creator        User?    @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([documentId, createdAt])
+}
+
+model Comment {
+  id          String    @id @default(uuid()) @db.Uuid
+  documentId  String    @db.Uuid
+  document    Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+  authorId    String    @db.Uuid
+  author      User      @relation(fields: [authorId], references: [id])
+  content     String
+  startAnchor String
+  endAnchor   String
+  quote       String
+  generation  Int
+  resolvedAt  DateTime?
+  updatedAt   DateTime  @updatedAt
+  replies     Reply[]
+
+  @@index([documentId, createdAt])
+}
+
+model Activity {
+  id         String   @id @default(uuid()) @db.Uuid
+  documentId String   @db.Uuid
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  userId     String?  @db.Uuid
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  metadata   Json?
+
+  @@index([documentId, createdAt])
+}
+
+model DocumentState {
+  documentId   String   @id @db.Uuid
+  document     Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  binaryState  Bytes
+  generation   Int
+  updatedAt    DateTime @updatedAt
+  checkpointAt DateTime @default(now())
+  dirty        Boolean  @default(false)
+
+  @@index([dirty, checkpointAt])
+}
+
+model Reply {
+  id        String   @id @default(uuid()) @db.Uuid
+  commentId String   @db.Uuid
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  authorId  String   @db.Uuid
+  author    User     @relation(fields: [authorId], references: [id])
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([commentId, createdAt])
+}
+
+model Favorite {
+  documentId String   @db.Uuid
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@id([documentId, userId])
+  @@index([userId, createdAt])
+}
+
+model Recent {
+  documentId   String   @db.Uuid
+  document     Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  userId       String   @db.Uuid
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastOpenedAt DateTime @default(now())
+
+  @@id([documentId, userId])
+  @@index([userId, lastOpenedAt])
+}
+
+model DocumentUpdate {
+  id           BigInt   @id @default(autoincrement())
+  documentId   String   @db.Uuid
+  document     Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  generation   Int
+  binaryUpdate Bytes
+  createdAt    DateTime @default(now())
+
+  @@index([documentId, generation, id])
+}

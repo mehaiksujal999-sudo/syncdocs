@@ -1,0 +1,51 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: syncdocs
+          POSTGRES_USER: syncdocs
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U syncdocs -d syncdocs"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://syncdocs:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/syncdocs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm run setup
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run db:migrate
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run api:spec && git diff --exit-code docs/openapi.json
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - run: docker compose config --quiet
+      - name: Exercise packaged containers
+        run: |
+          docker compose up -d --wait --wait-timeout 180 --build
+          curl --retry 5 --retry-connrefused -fsS http://localhost:5173/api/v1/ready
+          curl -fsS http://localhost:5173/ | grep -q SyncDocs
+          docker compose exec -T backend npm run db:seed
+      - name: Stop ephemeral services
+        if: always()
+        run: docker compose down --remove-orphans

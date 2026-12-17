@@ -1,0 +1,69 @@
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: postgres
+      APP_USER: ${POSTGRES_USER:?Run npm run setup}
+      APP_PASSWORD: ${POSTGRES_PASSWORD:?Missing local database password}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Run npm run setup or npm run setup:upgrade}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ./docker/init-app.sh:/docker-entrypoint-initdb.d/10-syncdocs.sh:ro
+      - syncdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$APP_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+    restart: unless-stopped
+  backend:
+    build:
+      context: .
+      target: server
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      NODE_ENV: ${NODE_ENV:?Set NODE_ENV}
+      JWT_SECRET: ${JWT_SECRET:?Missing secret}
+      APP_ORIGIN: ${APP_ORIGIN}
+      API_PORT: 4000
+      WS_PORT: 1234
+      TRUST_PROXY: 1
+      ALLOW_DEMO_SEED: ${ALLOW_DEMO_SEED:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh","-c","node scripts/check-db-role.mjs && npm run db:migrate && exec node dist/apps/api/src/server.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "Promise.all(['http://127.0.0.1:4000/api/v1/ready','http://127.0.0.1:1234/health'].map(async u=>{if(!(await fetch(u)).ok) process.exit(1)})).catch(()=>process.exit(1))"]
+      interval: 6s
+      timeout: 5s
+      retries: 15
+    stop_grace_period: 25s
+    restart: unless-stopped
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        VITE_GITHUB_URL: ${VITE_GITHUB_URL:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${HTTP_BIND:-127.0.0.1:5173}:80"
+      - "${HTTPS_BIND:-127.0.0.1:5443}:443"
+    volumes:
+      - certs:/data
+      - caddyconfig:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/index.html"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+    restart: unless-stopped
+volumes:
+  syncdata:
+  certs:
+  caddyconfig:
